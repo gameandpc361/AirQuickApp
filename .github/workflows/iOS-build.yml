@@ -45,10 +45,12 @@ jobs:
 
       - name: Build unsigned iOS Simulator app
         env:
-          DESTINATION: generic/platform=iOS Simulator
+         DESTINATION: generic/platform=iOS Simulator
         run: |
           chmod +x scripts/*.sh AirQuickCore/scripts/*.sh
-          ./scripts/build.sh -derivedDataPath "$GITHUB_WORKSPACE/.build/DerivedData"
+           ./scripts/build.sh \
+           -derivedDataPath "$GITHUB_WORKSPACE/.build/DerivedData" \
+            ARCHS=arm64
 
       - name: Package app
         run: |
