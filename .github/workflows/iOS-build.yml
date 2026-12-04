@@ -1,5 +1,5 @@
 
-name: Build AirQuickApp (iOS Simulator)
+name: Build AirQuickApp (iOS Device IPA)
 
 on:
   workflow_dispatch:
@@ -12,11 +12,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: airquickapp-ios-${{ github.ref }}
+  group: airquickapp-ios-device-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-ios-simulator:
+  build-ios-device:
     runs-on: macos-15
     timeout-minutes: 90
 
@@ -32,7 +32,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Show Xcode version
+      - name: Show build environment
         run: |
           xcodebuild -version
           xcode-select -p
@@ -43,30 +43,70 @@ jobs:
           brew install xcodegen
           xcodegen --version
 
-      - name: Build unsigned iOS Simulator app
+      - name: Build unsigned iOS device app
         env:
-         DESTINATION: generic/platform=iOS Simulator
+          DESTINATION: generic/platform=iOS
+          CONFIGURATION: Release
         run: |
           chmod +x scripts/*.sh AirQuickCore/scripts/*.sh
-           ./scripts/build.sh \
-           -derivedDataPath "$GITHUB_WORKSPACE/.build/DerivedData" \
-            ARCHS=arm64
 
-      - name: Package app
+          ./scripts/build.sh \
+            -derivedDataPath "$GITHUB_WORKSPACE/.build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA
         run: |
-          APP_PATH=".build/DerivedData/Build/Products/Debug-iphonesimulator/AirQuickApp.app"
+          APP_PATH=".build/DerivedData/Build/Products/Release-iphoneos/AirQuickApp.app"
+
           test -d "$APP_PATH" || {
             echo "::error::AirQuickApp.app was not produced"
-            find .build/DerivedData/Build/Products -maxdepth 3 -name '*.app' -print || true
+            find .build/DerivedData/Build/Products -maxdepth 4 -name '*.app' -print || true
             exit 1
           }
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$APP_PATH" AirQuickApp-iOS-Simulator.zip
 
-      - name: Upload build artifact
+          EXTENSION_PATH="$APP_PATH/PlugIns/AirQuickShareExtension.appex"
+
+          test -d "$EXTENSION_PATH" || {
+            echo "::error::Share Extension was not embedded"
+            exit 1
+          }
+
+          EXECUTABLE=$(/usr/libexec/PlistBuddy \
+            -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")
+
+          echo "Checking device architecture..."
+          xcrun lipo -archs "$APP_PATH/$EXECUTABLE"
+
+          xcrun lipo -archs "$APP_PATH/$EXECUTABLE" | grep -q arm64 || {
+            echo "::error::arm64 architecture not found"
+            exit 1
+          }
+
+          mkdir -p "$GITHUB_WORKSPACE/package/Payload"
+
+          ditto "$APP_PATH" \
+            "$GITHUB_WORKSPACE/package/Payload/AirQuickApp.app"
+
+          cd "$GITHUB_WORKSPACE/package"
+
+          /usr/bin/zip -qry \
+            "$GITHUB_WORKSPACE/AirQuickApp-unsigned.ipa" Payload
+
+          echo "IPA package created:"
+          ls -lh "$GITHUB_WORKSPACE/AirQuickApp-unsigned.ipa"
+
+          unzip -l "$GITHUB_WORKSPACE/AirQuickApp-unsigned.ipa" | head -40
+
+      - name: Upload iOS device IPA
         uses: actions/upload-artifact@v4
         with:
-          name: AirQuickApp-iOS-Simulator
-          path: AirQuickApp-iOS-Simulator.zip
+          name: AirQuickApp-iOS-unsigned-IPA
+          path: |
+            AirQuickApp-unsigned.ipa
+            iosApp/AirQuickApp/AirQuickApp.entitlements
+            iosApp/AirQuickShareExtension/AirQuickShareExtension.entitlements
           if-no-files-found: error
           retention-days: 14
